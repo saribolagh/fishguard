@@ -1,0 +1,5 @@
+# Enough to run the tests on any PC (the real-model test skips without ultralytics).
+pytest
+numpy
+PyYAML
+opencv-python-headless

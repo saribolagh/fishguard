@@ -1,0 +1,18 @@
+# Template: deploy/install.sh fills in @USER@, @UID@ and @REPO@.
+[Unit]
+Description=Blauwreger heron detector
+After=network-online.target sound.target bluetooth.target user@@UID@.service
+Wants=network-online.target
+
+[Service]
+User=@USER@
+WorkingDirectory=@REPO@
+ExecStart=@REPO@/.venv/bin/python -m fishguard.main --config @REPO@/config.yaml
+Environment=PYTHONUNBUFFERED=1
+# Lets pw-play reach the user's PipeWire, which drives Bluetooth and USB speakers.
+Environment=XDG_RUNTIME_DIR=/run/user/@UID@
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

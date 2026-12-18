@@ -1,0 +1,9 @@
+[project]
+name = "blauwreger"
+version = "0.1.0"
+description = "Raspberry Pi heron detector that guards the garden pond"
+requires-python = ">=3.10"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]

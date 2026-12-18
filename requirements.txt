@@ -1,0 +1,5 @@
+# Runtime, on the Raspberry Pi. picamera2 comes from apt (python3-picamera2), not pip.
+ultralytics>=8.3
+ncnn
+numpy
+PyYAML

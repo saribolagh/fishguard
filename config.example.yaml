@@ -1,0 +1,41 @@
+# Copy to config.yaml and adjust. config.yaml is not committed (it holds the ntfy topic).
+# Relative paths are resolved from the folder this file is in.
+
+camera:
+  source: picamera        # or a path to an image, a folder of images, or a video
+  width: 1280
+  height: 720
+  rotate_180: true        # camera mounted upside down
+  frames_per_second: 2    # a heron stands still for minutes; 2 fps is plenty
+
+detector:
+  model: yolov8n_ncnn_model   # created by deploy/install.sh
+  image_size: 640
+
+decision:
+  classes: [bird]         # COCO class names that count as a possible heron
+  min_confidence: 0.35
+  min_box_area: 0.01      # box must cover at least 1% of the frame (filters small birds)
+  # Pond zone, as points from 0 to 1 (x to the right, y down). Whole frame by default.
+  # Take a snapshot, then trace the pond edge, e.g. [[0.1, 0.4], [0.9, 0.4], [0.9, 1.0], [0.1, 1.0]]
+  zone: [[0, 0], [1, 0], [1, 1], [0, 1]]
+  window: 5               # look at the last 5 frames ...
+  required: 3             # ... and alarm when at least 3 of them contain a heron
+  cooldown_seconds: 60    # at most one alarm per minute
+
+deterrent:
+  enabled: true
+  sounds: [sounds]        # wav files or folders of wav files; one is picked at random
+  player: [pw-play]       # plays on the default PipeWire output (wired, USB or Bluetooth)
+  bluetooth_device: ""    # Bluetooth speaker MAC, e.g. 45:9F:99:C3:DB:59; reconnected before each alarm
+
+notify:
+  enabled: true
+  server: https://ntfy.sh
+  topic: ""               # pick a long random name, e.g. blauwreger-7f3k9q2x; subscribe to it in the ntfy app
+  priority: high
+  token: ""               # only for a protected topic
+
+snapshots:
+  directory: snapshots
+  keep_days: 30
