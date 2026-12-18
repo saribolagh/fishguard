@@ -12,6 +12,16 @@ detector:
   model: yolov8n_ncnn_model   # created by deploy/install.sh
   image_size: 640
 
+motion:
+  # The model is heavy (~0.45 s of CPU per frame on a Pi 4). A cheap motion check decides
+  # when to run it, so a quiet garden costs a few % CPU instead of ~80%.
+  enabled: true
+  pixel_delta: 25         # brightness change (0-255) that counts as a changed pixel
+  min_changed: 0.003      # share of changed pixels that counts as motion (0.3%)
+  hold_seconds: 10        # after motion, run the model on every frame for this long
+  idle_check_seconds: 15  # without motion, still run it this often (a heron can stand still)
+  dark_level: 15          # below this mean brightness (0-255) the camera can't see: skip
+
 decision:
   classes: [bird]         # COCO class names that count as a possible heron
   min_confidence: 0.35

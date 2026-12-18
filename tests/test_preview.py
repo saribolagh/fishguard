@@ -65,13 +65,26 @@ class OneBird:
         return [BIRD]
 
 
-def test_guard_publishes_every_frame(server):
-    guard = Guard(OneBird(), DecisionEngine(DecisionConfig()), preview=server)
+def test_guard_draws_every_frame_only_while_watched(server, monkeypatch):
     frames = [np.zeros((480, 640, 3), dtype=np.uint8)] * 4
+    guard = Guard(OneBird(), DecisionEngine(DecisionConfig()), preview=server)
     guard.run(frames, live=False, fps=2, stop=threading.Event())
-    jpeg = server.latest()
-    assert jpeg[:2] == b"\xff\xd8"
-    assert server._frame_id == 4 and guard.alarms == 1
+    assert server.latest()[:2] == b"\xff\xd8"
+    assert server._frame_id == 1  # nobody watching: only the occasional refresh
+    assert guard.alarms == 1
+
+    monkeypatch.setattr(PreviewServer, "has_viewers", property(lambda self: True))
+    guard.run(frames, live=False, fps=2, stop=threading.Event())
+    assert server._frame_id == 1 + 4
+
+
+def test_viewer_count_follows_open_streams(server):
+    server.publish(b"\xff\xd8x")
+    assert not server.has_viewers
+    response = get(server, "/stream")
+    response.read1(4096)
+    assert server.has_viewers
+    response.close()
 
 
 def test_engine_counters():

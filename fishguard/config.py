@@ -9,6 +9,7 @@ from typing import Any
 import yaml
 
 from fishguard.decision import DecisionConfig
+from fishguard.motion import MotionConfig
 
 
 @dataclass
@@ -61,6 +62,7 @@ class PreviewConfig:
 class Config:
     camera: CameraConfig = field(default_factory=CameraConfig)
     detector: DetectorConfig = field(default_factory=DetectorConfig)
+    motion: MotionConfig = field(default_factory=MotionConfig)
     decision: DecisionConfig = field(default_factory=DecisionConfig)
     deterrent: DeterrentConfig = field(default_factory=DeterrentConfig)
     notify: NotifyConfig = field(default_factory=NotifyConfig)
@@ -90,6 +92,7 @@ def _build(cls: type, data: dict[str, Any] | None, section: str):
 SECTIONS = {
     "camera": CameraConfig,
     "detector": DetectorConfig,
+    "motion": MotionConfig,
     "decision": DecisionConfig,
     "deterrent": DeterrentConfig,
     "notify": NotifyConfig,

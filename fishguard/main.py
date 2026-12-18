@@ -24,6 +24,7 @@ from fishguard.camera import open_source
 from fishguard.config import Config, load_config
 from fishguard.decision import Decision, DecisionEngine
 from fishguard.deterrent import Deterrent
+from fishguard.motion import ANALYSE, DARK, STILL, MotionGate
 from fishguard.notifier import NtfyNotifier
 from fishguard.preview import PreviewServer, draw_overlay
 from fishguard.snapshots import SnapshotStore, encode_jpeg
@@ -38,41 +39,56 @@ class Guard:
     """One step per frame: detect -> decide -> act. Parts are injected so tests can swap them."""
 
     ALARM_BANNER_SECONDS = 5
+    PREVIEW_IDLE_EVERY = 20  # without viewers, still refresh /snapshot.jpg every N frames
 
     def __init__(self, detector, engine: DecisionEngine, deterrent: Deterrent | None = None,
                  notifier: NtfyNotifier | None = None, store: SnapshotStore | None = None,
-                 preview: PreviewServer | None = None):
+                 preview: PreviewServer | None = None, gate: MotionGate | None = None):
         self.detector = detector
         self.engine = engine
         self.deterrent = deterrent
         self.notifier = notifier
         self.store = store
         self.preview = preview
+        self.gate = gate  # None: run the model on every frame
         self.alarms = 0
         self.frames = 0
+        self.analysed = 0
         self._alarm_until = float("-inf")
 
     def step(self, frame: np.ndarray, now: float) -> Decision:
-        height, width = frame.shape[:2]
-        detections = self.detector.detect(frame)
-        decision = self.engine.update(detections, width, height, now)
         self.frames += 1
+        state = self.gate.check(frame, now) if self.gate else ANALYSE
+        if state == ANALYSE:
+            height, width = frame.shape[:2]
+            detections = self.detector.detect(frame)
+            # Only analysed frames count towards "3 of the last 5".
+            decision = self.engine.update(detections, width, height, now)
+            self.analysed += 1
+        else:
+            detections, decision = [], Decision(alarm=False)
         if decision.alarm:
             self.alarms += 1
             self._alarm_until = now + self.ALARM_BANNER_SECONDS
             self._act(frame, decision)
-        if self.preview:
+        if self.preview and (self.preview.has_viewers or self.frames % self.PREVIEW_IDLE_EVERY == 1):
             try:
-                self._show(frame, detections, decision, now)
+                self._show(frame, detections, decision, state, now)
             except Exception:  # the live view must never stop the guard
                 log.exception("live view update failed")
         return decision
 
-    def _show(self, frame: np.ndarray, detections, decision: Decision, now: float) -> None:
+    def _show(self, frame: np.ndarray, detections, decision: Decision, state: str,
+              now: float) -> None:
         cfg = self.engine.config
-        lines = [f"{time.strftime('%H:%M:%S')}  frame {self.frames}  alarms {self.alarms}",
-                 f"heron in {self.engine.recent_hits} of last {cfg.window} frames "
-                 f"(alarm at {cfg.required})"]
+        lines = [f"{time.strftime('%H:%M:%S')}  frame {self.frames}  alarms {self.alarms}"]
+        if state == DARK:
+            lines.append("too dark to see: detection paused")
+        elif state == STILL:
+            lines.append(f"no motion: next check in {self.gate.next_check_in(now):.0f} s")
+        else:
+            lines.append(f"heron in {self.engine.recent_hits} of last {cfg.window} checks "
+                         f"(alarm at {cfg.required})")
         wait = self.engine.cooldown_left(now)
         if wait > 0:
             lines.append(f"next alarm possible in {wait:.0f} s")
@@ -113,8 +129,8 @@ class Guard:
             self.step(frame, t0)
             count += 1
             if t0 - last_beat >= HEARTBEAT_SECONDS:
-                log.info("running: %d frames, %.1f fps, %d alarm(s)",
-                         count, count / (t0 - started), self.alarms)
+                log.info("running: %d frames (%.0f%% analysed), %.1f fps, %d alarm(s)",
+                         count, 100 * self.analysed / count, count / (t0 - started), self.alarms)
                 last_beat = t0
             if self.store and t0 - last_prune >= PRUNE_SECONDS:
                 self.store.prune()
@@ -143,9 +159,10 @@ def build_guard(cfg: Config, dry_run: bool) -> Guard:
 
     detector = Detector(str(cfg.path(cfg.detector.model)), cfg.detector.image_size)
     engine = DecisionEngine(cfg.decision)
+    gate = MotionGate(cfg.motion) if cfg.motion.enabled else None
     if dry_run:
         log.info("dry run: no sound, no alerts, no snapshots")
-        return Guard(detector, engine)
+        return Guard(detector, engine, gate=gate)
     deterrent = None
     if cfg.deterrent.enabled:
         d = cfg.deterrent
@@ -155,7 +172,7 @@ def build_guard(cfg: Config, dry_run: bool) -> Guard:
         n = cfg.notify
         notifier = NtfyNotifier(n.server, n.topic, n.priority, n.token)
     store = SnapshotStore(cfg.path(cfg.snapshots.directory), cfg.snapshots.keep_days)
-    return Guard(detector, engine, deterrent, notifier, store)
+    return Guard(detector, engine, deterrent, notifier, store, gate=gate)
 
 
 def start_preview(port: int, dry_run: bool) -> PreviewServer | None:

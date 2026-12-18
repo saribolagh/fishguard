@@ -94,6 +94,7 @@ class PreviewServer:
         self._jpeg: bytes | None = None
         self._frame_id = 0
         self._closed = False
+        self._viewers = 0
         preview = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -126,6 +127,12 @@ class PreviewServer:
             self._frame_id += 1
             self._cond.notify_all()
 
+    @property
+    def has_viewers(self) -> bool:
+        """True while a live stream is open: only then is drawing every frame worth it."""
+        with self._cond:
+            return self._viewers > 0
+
     def latest(self) -> bytes | None:
         with self._cond:
             return self._jpeg
@@ -150,6 +157,8 @@ class PreviewServer:
         handler.send_header("Cache-Control", "no-store")
         handler.end_headers()
         last_id = -1
+        with self._cond:
+            self._viewers += 1
         try:
             while not self._closed:
                 frame_id, jpeg = self._next(last_id, timeout=10)
@@ -162,6 +171,9 @@ class PreviewServer:
                 handler.wfile.flush()
         except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
             pass  # viewer closed the page
+        finally:
+            with self._cond:
+                self._viewers -= 1
 
     def close(self) -> None:
         with self._cond:
