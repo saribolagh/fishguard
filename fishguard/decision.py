@@ -77,6 +77,17 @@ class DecisionEngine:
         self._recent: deque[bool] = deque(maxlen=config.window)
         self._last_alarm: float | None = None
 
+    @property
+    def recent_hits(self) -> int:
+        """How many of the last `window` frames had a hit."""
+        return sum(self._recent)
+
+    def cooldown_left(self, now: float) -> float:
+        """Seconds until another alarm is allowed (0 when it is allowed now)."""
+        if self._last_alarm is None:
+            return 0.0
+        return max(0.0, self.config.cooldown_seconds - (now - self._last_alarm))
+
     def is_hit(self, det: Detection, frame_width: int, frame_height: int) -> bool:
         cfg = self.config
         if det.label not in cfg.classes or det.confidence < cfg.min_confidence:

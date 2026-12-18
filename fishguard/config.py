@@ -52,6 +52,12 @@ class SnapshotConfig:
 
 
 @dataclass
+class PreviewConfig:
+    enabled: bool = False  # live view web page; anyone on the home network can open it
+    port: int = 8080
+
+
+@dataclass
 class Config:
     camera: CameraConfig = field(default_factory=CameraConfig)
     detector: DetectorConfig = field(default_factory=DetectorConfig)
@@ -59,6 +65,7 @@ class Config:
     deterrent: DeterrentConfig = field(default_factory=DeterrentConfig)
     notify: NotifyConfig = field(default_factory=NotifyConfig)
     snapshots: SnapshotConfig = field(default_factory=SnapshotConfig)
+    preview: PreviewConfig = field(default_factory=PreviewConfig)
     base_dir: Path = Path(".")  # relative paths in the config resolve from here
 
     def path(self, value: str) -> Path:
@@ -87,6 +94,7 @@ SECTIONS = {
     "deterrent": DeterrentConfig,
     "notify": NotifyConfig,
     "snapshots": SnapshotConfig,
+    "preview": PreviewConfig,
 }
 
 

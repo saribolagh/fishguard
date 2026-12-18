@@ -3,6 +3,7 @@
     python -m fishguard.main --config config.yaml
     python -m fishguard.main --source tests/data/heron.jpg --dry-run
     python -m fishguard.main --config config.yaml --snapshot zone.jpg
+    python -m fishguard.main --config config.yaml --dry-run --preview   # live view, silent
 """
 
 from __future__ import annotations
@@ -10,6 +11,7 @@ from __future__ import annotations
 import argparse
 import logging
 import signal
+import socket
 import threading
 import time
 from dataclasses import replace
@@ -23,6 +25,7 @@ from fishguard.config import Config, load_config
 from fishguard.decision import Decision, DecisionEngine
 from fishguard.deterrent import Deterrent
 from fishguard.notifier import NtfyNotifier
+from fishguard.preview import PreviewServer, draw_overlay
 from fishguard.snapshots import SnapshotStore, encode_jpeg
 
 log = logging.getLogger("fishguard")
@@ -34,23 +37,50 @@ PRUNE_SECONDS = 3600
 class Guard:
     """One step per frame: detect -> decide -> act. Parts are injected so tests can swap them."""
 
+    ALARM_BANNER_SECONDS = 5
+
     def __init__(self, detector, engine: DecisionEngine, deterrent: Deterrent | None = None,
-                 notifier: NtfyNotifier | None = None, store: SnapshotStore | None = None):
+                 notifier: NtfyNotifier | None = None, store: SnapshotStore | None = None,
+                 preview: PreviewServer | None = None):
         self.detector = detector
         self.engine = engine
         self.deterrent = deterrent
         self.notifier = notifier
         self.store = store
+        self.preview = preview
         self.alarms = 0
+        self.frames = 0
+        self._alarm_until = float("-inf")
 
     def step(self, frame: np.ndarray, now: float) -> Decision:
         height, width = frame.shape[:2]
         detections = self.detector.detect(frame)
         decision = self.engine.update(detections, width, height, now)
+        self.frames += 1
         if decision.alarm:
             self.alarms += 1
+            self._alarm_until = now + self.ALARM_BANNER_SECONDS
             self._act(frame, decision)
+        if self.preview:
+            try:
+                self._show(frame, detections, decision, now)
+            except Exception:  # the live view must never stop the guard
+                log.exception("live view update failed")
         return decision
+
+    def _show(self, frame: np.ndarray, detections, decision: Decision, now: float) -> None:
+        cfg = self.engine.config
+        lines = [f"{time.strftime('%H:%M:%S')}  frame {self.frames}  alarms {self.alarms}",
+                 f"heron in {self.engine.recent_hits} of last {cfg.window} frames "
+                 f"(alarm at {cfg.required})"]
+        wait = self.engine.cooldown_left(now)
+        if wait > 0:
+            lines.append(f"next alarm possible in {wait:.0f} s")
+        if self.preview.note:
+            lines.append(self.preview.note)
+        image = draw_overlay(frame, detections, decision.hits, cfg.classes, cfg.zone, lines,
+                             alarm=now < self._alarm_until)
+        self.preview.publish(encode_jpeg(image, quality=75))
 
     def _act(self, frame: np.ndarray, decision: Decision) -> None:
         best = max(decision.hits, key=lambda d: d.confidence)
@@ -128,6 +158,18 @@ def build_guard(cfg: Config, dry_run: bool) -> Guard:
     return Guard(detector, engine, deterrent, notifier, store)
 
 
+def start_preview(port: int, dry_run: bool) -> PreviewServer | None:
+    note = "DRY RUN: no sound, alerts or snapshots" if dry_run else ""
+    try:
+        preview = PreviewServer(port=port, note=note)
+    except OSError as exc:
+        log.error("live view not started: port %d is in use (is the blauwreger service "
+                  "running? stop it with: sudo systemctl stop blauwreger): %s", port, exc)
+        return None
+    log.info("live view: open http://%s.local:%d in a browser", socket.gethostname(), preview.port)
+    return preview
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Heron detector for the garden pond")
     parser.add_argument("--config", type=Path, help="config.yaml (defaults are used without it)")
@@ -135,6 +177,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--dry-run", action="store_true", help="detect only: no sound, alert or snapshot")
     parser.add_argument("--max-frames", type=int, help="stop after this many frames")
     parser.add_argument("--snapshot", type=Path, help="save one camera frame to this file and exit")
+    parser.add_argument("--preview", action="store_true",
+                        help="serve the live view web page even if the config turns it off")
     parser.add_argument("-v", "--verbose", action="store_true")
     args = parser.parse_args(argv)
 
@@ -152,6 +196,8 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     guard = build_guard(cfg, args.dry_run)
+    if cfg.preview.enabled or args.preview:
+        guard.preview = start_preview(cfg.preview.port, args.dry_run)
     source = open_source(cfg.camera, cfg.base_dir)
     stop = threading.Event()
     signal.signal(signal.SIGTERM, lambda *_: stop.set())  # systemd stop
@@ -162,6 +208,8 @@ def main(argv: list[str] | None = None) -> int:
         count = None
     finally:
         source.close()
+        if guard.preview:
+            guard.preview.close()
     log.info("stopped after %s frames, %d alarm(s)", count if count is not None else "?", guard.alarms)
     return 0
 

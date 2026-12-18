@@ -39,3 +39,7 @@ notify:
 snapshots:
   directory: snapshots
   keep_days: 30
+
+preview:
+  enabled: true           # live view at http://miharpi.local:8080 (or the Pi's IP); home network only
+  port: 8080
