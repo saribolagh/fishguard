@@ -35,7 +35,9 @@ decision:
 
 deterrent:
   enabled: true
-  sounds: [sounds]        # wav files or folders of wav files; one is picked at random
+  sounds: [sounds]        # wav files or folders of wav files, mixed in random order
+  play_seconds: 10        # each alarm plays sounds back to back for about this long
+  volume: 1.0             # speaker volume 0.0-1.0, set before each alarm (null: leave as is)
   player: [pw-play]       # plays on the default PipeWire output (wired, USB or Bluetooth)
   bluetooth_device: ""    # Bluetooth speaker MAC, e.g. 45:9F:99:C3:DB:59; reconnected before each alarm
 

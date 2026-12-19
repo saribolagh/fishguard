@@ -35,6 +35,8 @@ class DeterrentConfig:
     # pw-play goes through PipeWire, so wired, USB and Bluetooth speakers all work.
     player: list[str] = field(default_factory=lambda: ["pw-play"])
     bluetooth_device: str = ""  # MAC of a Bluetooth speaker to reconnect before playing
+    play_seconds: float = 10.0  # each alarm plays random sounds back to back for about this long
+    volume: float | None = 1.0  # output volume 0.0-1.0 set before playing; None: leave it alone
 
 
 @dataclass

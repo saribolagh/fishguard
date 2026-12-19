@@ -1,4 +1,5 @@
 import os
+import random
 import sys
 import threading
 import time
@@ -10,7 +11,7 @@ import pytest
 from fishguard.camera import FileSource
 from fishguard.config import load_config
 from fishguard.decision import DecisionConfig, DecisionEngine, Detection
-from fishguard.deterrent import Deterrent, find_sounds
+from fishguard.deterrent import Deterrent, build_mix, find_sounds
 from fishguard.main import Guard
 from fishguard.notifier import NtfyNotifier
 from fishguard.snapshots import SnapshotStore
@@ -75,20 +76,80 @@ def test_find_sounds_expands_folder():
     assert len(sounds) == 3 and all(s.suffix == ".wav" for s in sounds)
 
 
-def test_deterrent_plays_and_skips_while_playing():
-    # Stand-in player: a Python process that sleeps instead of playing audio.
-    player = [sys.executable, "-c", "import time; time.sleep(1)"]
-    d = Deterrent([ROOT / "sounds"], player)
-    assert d.play() is not None
-    assert d.play() is None  # still playing
-    d._playing.wait()
-    assert d.play() is not None
-    d._playing.wait()
+def recording_player(log_file: Path, delay: float = 0.05) -> list[str]:
+    """Stand-in for pw-play: writes the sound's name to a file instead of playing it."""
+    code = (f"import sys, time; time.sleep({delay}); "
+            "open(sys.argv[1], 'a').write(sys.argv[2].replace(chr(92), '/').split('/')[-1] + '\\n')")
+    return [sys.executable, "-c", code, str(log_file)]
+
+
+LENGTHS = {Path("bark"): 1.6, Path("growl"): 5.6, Path("hellhound"): 1.4}
+
+
+@pytest.mark.parametrize("seed", range(20))
+def test_mix_uses_every_sound_first_and_never_repeats_back_to_back(seed):
+    sounds = list(LENGTHS)
+    mix = build_mix(sounds, LENGTHS, 10.0, random.Random(seed))
+    assert sorted(mix[:3]) == sorted(sounds)  # the growl is always in it
+    assert all(a != b for a, b in zip(mix, mix[1:]))
+    total = sum(LENGTHS[s] for s in mix)
+    assert total >= 10.0 and total - LENGTHS[mix[-1]] < 10.0  # just long enough
+
+
+def test_mix_with_a_single_sound_repeats_it():
+    mix = build_mix([Path("growl")], LENGTHS, 12.0, random.Random(0))
+    assert mix == [Path("growl")] * 3
+
+
+def test_deterrent_plays_whole_mix_in_order(tmp_path):
+    log_file = tmp_path / "played.txt"
+    d = Deterrent([ROOT / "sounds"], recording_player(log_file), play_seconds=10)
+    mix = d.play()
+    assert len(mix) >= 3
+    assert d.play() == []  # still playing: no second mix on top
+    d.wait(30)
+    assert not d.is_playing()
+    assert log_file.read_text().split() == [s.name for s in mix]
+
+
+def test_deterrent_stop_ends_the_mix(tmp_path):
+    log_file = tmp_path / "played.txt"
+    d = Deterrent([ROOT / "sounds"], recording_player(log_file, delay=2), play_seconds=10)
+    assert d.play()
+    d.stop()
+    assert not d.is_playing()
+    assert not log_file.exists() or len(log_file.read_text().split()) <= 1
+
+
+def test_deterrent_sets_volume_before_playing(tmp_path, monkeypatch):
+    calls = []
+    monkeypatch.setattr("fishguard.deterrent.subprocess.run",
+                        lambda args, **kw: calls.append(args))
+    d = Deterrent([ROOT / "sounds"], recording_player(tmp_path / "p.txt"), volume=1.0)
+    d.play()
+    d.wait(30)
+    assert calls == [["wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@", "1.00"]]
+
+
+def test_no_volume_change_when_not_configured(monkeypatch):
+    calls = []
+    monkeypatch.setattr("fishguard.deterrent.subprocess.run",
+                        lambda args, **kw: calls.append(args))
+    Deterrent([ROOT / "sounds"], ["x"], volume=None).set_volume()
+    assert calls == []
+
+
+def test_sound_lengths_are_read_from_the_files():
+    d = Deterrent([ROOT / "sounds"], ["x"])
+    lengths = {p.name: round(v, 1) for p, v in d.lengths.items()}
+    assert lengths == {"mixkit-dog-barking-twice-1.wav": 1.6,
+                       "mixkit-giant-dog-aggressive-growl-59.wav": 5.6,
+                       "mixkit-hellhound-monster-attack-dog-wolf-creature-3015.wav": 1.4}
 
 
 def test_deterrent_missing_player_does_not_crash():
     d = Deterrent([ROOT / "sounds"], ["no-such-player-xyz"])
-    assert d.play() is None
+    assert d.play() == []
 
 
 class FakeBluetooth:
@@ -123,7 +184,7 @@ def test_bluetooth_speaker_reconnect(connected, works, ready, calls):
 def test_unreachable_speaker_skips_playing():
     d = Deterrent([ROOT / "sounds"], ["no-such-player-xyz"], bluetooth_device="45:9F:99:C3:DB:59")
     d._bluetooth = FakeBluetooth(connected=False, connect_works=False)
-    assert d.play() is None
+    assert d.play() == []
 
 
 def test_no_bluetooth_device_needs_no_bluetoothctl():

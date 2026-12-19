@@ -166,7 +166,8 @@ def build_guard(cfg: Config, dry_run: bool) -> Guard:
     deterrent = None
     if cfg.deterrent.enabled:
         d = cfg.deterrent
-        deterrent = Deterrent([cfg.path(s) for s in d.sounds], d.player, d.bluetooth_device)
+        deterrent = Deterrent([cfg.path(s) for s in d.sounds], d.player, d.bluetooth_device,
+                              d.play_seconds, d.volume)
     notifier = None
     if cfg.notify.enabled:
         n = cfg.notify
@@ -227,6 +228,11 @@ def main(argv: list[str] | None = None) -> int:
         source.close()
         if guard.preview:
             guard.preview.close()
+        if guard.deterrent:
+            if source.live:  # stopped by systemd or Ctrl+C: stop the sound too
+                guard.deterrent.stop()
+            else:  # a test run on files: let the scare mix finish
+                guard.deterrent.wait(guard.deterrent.play_seconds + 30)
     log.info("stopped after %s frames, %d alarm(s)", count if count is not None else "?", guard.alarms)
     return 0
 
